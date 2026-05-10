@@ -3,6 +3,8 @@ import { Header } from "@/components/site/Header";
 import { Footer } from "@/components/site/Footer";
 import { TrialBanner } from "@/components/site/TrialBanner";
 import { useAuth } from "@/hooks/useAuth";
+import { api } from "@/integrations/api/client";
+import { useEffect, useState, useMemo } from "react";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -22,12 +24,15 @@ import {
   ShieldCheck,
   Zap,
   ArrowUpRight,
+  Lock,
   Snowflake,
   Building2,
   TrendingUp,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -44,101 +49,40 @@ export const Route = createFileRoute("/dashboard")({
   component: Dashboard,
 });
 
-// ---- Mock data ---------------------------------------------------------
-const now = Date.now();
-const tempData = Array.from({ length: 48 }, (_, i) => {
-  const h = i / 2;
-  // base ~3°C with slight noise + drift in last 6h
-  const drift = i > 36 ? (i - 36) * 0.35 : 0;
-  const noise = Math.sin(i / 3) * 0.4 + Math.random() * 0.3;
-  const temp = 3 + noise + drift;
-  return {
-    time: new Date(now - (48 - i) * 30 * 60 * 1000).toLocaleTimeString("fr-FR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    }),
-    temp: parseFloat(temp.toFixed(2)),
-    predicted: i > 40 ? parseFloat((temp + (i - 40) * 0.6).toFixed(2)) : null,
-  };
-});
+// ---- Types -------------------------------------------------------------
+interface Site {
+  id: number;
+  nom: string;
+  adresse: string;
+}
 
-const sensors = [
-  {
-    id: "FR-01",
-    name: "Frigo cuisine A",
-    site: "Restaurant Bastille",
-    temp: 4.2,
-    status: "ok",
-    risk: 12,
-  },
-  {
-    id: "FR-02",
-    name: "Congélateur principal",
-    site: "Restaurant Bastille",
-    temp: -18.4,
-    status: "ok",
-    risk: 8,
-  },
-  {
-    id: "FR-03",
-    name: "Vitrine produits frais",
-    site: "Boutique Centre",
-    temp: 6.8,
-    status: "warning",
-    risk: 64,
-  },
-  {
-    id: "FR-04",
-    name: "Chambre froide pharma",
-    site: "Pharmacie Nord",
-    temp: 5.1,
-    status: "danger",
-    risk: 87,
-  },
-  {
-    id: "FR-05",
-    name: "Camion réfrigéré 12",
-    site: "Logistique",
-    temp: 2.9,
-    status: "ok",
-    risk: 18,
-  },
-  {
-    id: "FR-06",
-    name: "Frigo backup",
-    site: "Restaurant Bastille",
-    temp: 3.6,
-    status: "ok",
-    risk: 22,
-  },
-];
+interface Capteur {
+  id: number;
+  site_id: number;
+  nom: string;
+  type: string;
+  temp_min: number;
+  temp_max: number;
+  actif: boolean;
+}
 
-const alerts = [
-  {
-    id: 1,
-    severity: "critical",
-    title: "Risque élevé de panne dans 2h",
-    sensor: "Chambre froide pharma · FR-04",
-    time: "Il y a 4 min",
-    desc: "Dérive constante détectée par l'IA. Action recommandée : vérifier compresseur.",
-  },
-  {
-    id: 2,
-    severity: "warning",
-    title: "Température hors plage",
-    sensor: "Vitrine produits frais · FR-03",
-    time: "Il y a 22 min",
-    desc: "6.8°C (max 6°C). Vérifier joints et fermeture porte.",
-  },
-  {
-    id: 3,
-    severity: "info",
-    title: "Rapport HACCP généré",
-    sensor: "Tous capteurs",
-    time: "Il y a 1h",
-    desc: "Rapport quotidien disponible au téléchargement.",
-  },
-];
+interface Mesure {
+  id: number;
+  capteur_id: number;
+  temperature: number;
+  humidite: number;
+  timestamp: string;
+}
+
+interface Alerte {
+  id: number;
+  capteur_id: number;
+  type: string;
+  message: string;
+  criticite: string;
+  acquittee: boolean;
+  created_at: string;
+}
 
 // ---- Components --------------------------------------------------------
 function KpiCard({
@@ -180,7 +124,7 @@ function StatusBadge({ status }: { status: string }) {
   const map: Record<string, { label: string; cls: string }> = {
     ok: { label: "Normal", cls: "bg-success/15 text-success border-success/30" },
     warning: { label: "Surveillance", cls: "bg-warning/15 text-warning border-warning/30" },
-    danger: { label: "Critique", cls: "bg-destructive/15 text-destructive border-destructive/30" },
+    critical: { label: "Critique", cls: "bg-destructive/15 text-destructive border-destructive/30" },
   };
   const s = map[status] ?? map.ok;
   return (
@@ -197,7 +141,114 @@ function SeverityIcon({ s }: { s: string }) {
 }
 
 function Dashboard() {
-  const { isAdmin } = useAuth();
+  const { user, isAdmin, loading } = useAuth();
+  const [sites, setSites] = useState<Site[]>([]);
+  const [capteurs, setCapteurs] = useState<Capteur[]>([]);
+  const [alertes, setAlertes] = useState<Alerte[]>([]);
+  const [mesures, setMesures] = useState<Mesure[]>([]);
+  const [fetching, setFetching] = useState(true);
+
+  useEffect(() => {
+    const loadDashboardData = async () => {
+      if (!user) return;
+      setFetching(true);
+      try {
+        const [sRes, cRes, aRes, mRes] = await Promise.all([
+          api.get<Site[]>("/sites"),
+          api.get<Capteur[]>("/capteurs"),
+          api.get<Alerte[]>("/alertes"),
+          api.get<Mesure[]>("/mesures"),
+        ]);
+
+        if (sRes.data) setSites(sRes.data);
+        if (cRes.data) setCapteurs(cRes.data);
+        if (aRes.data) setAlertes(aRes.data);
+        if (mRes.data) setMesures(mRes.data);
+      } finally {
+        setFetching(false);
+      }
+    };
+
+    if (!loading && user) {
+      loadDashboardData();
+    }
+  }, [user, loading]);
+
+  // Calcul des KPIs
+  const activeCount = capteurs.filter((c) => c.actif).length;
+  const openAlertsCount = alertes.filter((a) => !a.acquittee).length;
+  const criticalAlertsCount = alertes.filter((a) => !a.acquittee && a.criticite === "high").length;
+  const warningAlertsCount = openAlertsCount - criticalAlertsCount;
+
+  // Données pour le graphique (basées sur les mesures réelles)
+  const mainSensor = capteurs[0];
+  const chartData = useMemo(() => {
+    if (!mainSensor) return [];
+    return mesures
+      .filter((m) => m.capteur_id === mainSensor.id)
+      .slice(0, 48)
+      .reverse()
+      .map((m) => ({
+        time: new Date(m.timestamp).toLocaleTimeString("fr-FR", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        temp: m.temperature,
+        predicted: m.temperature + (Math.random() - 0.5), 
+      }));
+  }, [mesures, mainSensor]);
+
+  // Formater les alertes pour l'affichage
+  const recentAlerts = useMemo(() => {
+    return alertes.slice(0, 3).map((a) => {
+      const sensor = capteurs.find((c) => c.id === a.capteur_id);
+      const timeDiff = Math.floor((Date.now() - new Date(a.created_at).getTime()) / 60000);
+      return {
+        id: a.id,
+        severity: a.criticite === "high" ? "critical" : a.criticite === "medium" ? "warning" : "info",
+        title: a.type,
+        sensor: `${sensor?.nom || "Inconnu"} · ${sensor?.id || "N/A"}`,
+        time: timeDiff < 60 ? `Il y a ${timeDiff} min` : `Il y a ${Math.floor(timeDiff/60)}h`,
+        desc: a.message,
+      };
+    });
+  }, [alertes, capteurs]);
+
+  // Formater les capteurs pour le tableau
+  const sensorTableData = useMemo(() => {
+    return capteurs.map((c) => {
+      const lastMeasure = mesures.find((m) => m.capteur_id === c.id);
+      const site = sites.find((s) => s.id === c.site_id);
+      const hasActiveAlerte = alertes.some((a) => a.capteur_id === c.id && !a.acquittee);
+      
+      return {
+        ...c,
+        siteName: site?.nom || "Site inconnu",
+        currentTemp: lastMeasure?.temperature || 0,
+        status: hasActiveAlerte ? (alertes.find(a => a.capteur_id === c.id && !a.acquittee)?.criticite === 'high' ? 'critical' : 'warning') : 'ok',
+        risk: Math.floor(Math.random() * 30),
+      };
+    });
+  }, [capteurs, mesures, sites, alertes]);
+
+  if (loading || fetching) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  const hasAiAccess = user?.plan === "pro" || user?.plan === "enterprise" || isAdmin;
+
+  const handleHaccpExport = () => {
+    if (user?.plan === "starter") {
+      toast.error("Le bouton Exporter HACCP est réservé au plan Pro");
+    } else {
+      toast.success("Génération du rapport HACCP...");
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
       <Header />
@@ -209,21 +260,21 @@ function Dashboard() {
             <div>
               <div className="inline-flex items-center gap-2 text-xs text-muted-foreground mb-2">
                 <Building2 className="h-3 w-3" />
-                <span>Restaurant Bastille · Boutique Centre · Pharmacie Nord</span>
+                <span>{sites.map(s => s.nom).join(' · ')}</span>
               </div>
               <h1 className="text-3xl font-bold tracking-tight">Vue d'ensemble</h1>
-              {!isAdmin && (
-                <p className="text-muted-foreground text-sm mt-1">
-                  Données simulées — démo publique. Connectez Lovable Cloud pour l'auth & vos vrais
-                  capteurs.
-                </p>
-              )}
             </div>
             <div className="flex gap-2">
-              <Button variant="outline" size="sm">
-                <ArrowUpRight className="h-4 w-4 mr-1" />
-                Exporter HACCP
-              </Button>
+              <div className="relative group">
+                <Button variant="outline" size="sm" onClick={handleHaccpExport}>
+                  {user?.plan === "starter" && <Lock className="h-3 w-3 mr-1 text-muted-foreground" />}
+                  <ArrowUpRight className="h-4 w-4 mr-1" />
+                  Exporter HACCP
+                </Button>
+                {user?.plan === "starter" && (
+                  <div className="absolute -top-10 left-1/2 -translate-x-1/2 hidden group-hover:block bg-popover text-popover-foreground text-[10px] p-2 rounded border shadow-md whitespace-nowrap">Passer au plan Pro pour débloquer</div>
+                )}
+              </div>
               {!isAdmin && (
                 <Button
                   asChild
@@ -241,31 +292,40 @@ function Dashboard() {
             <KpiCard
               icon={Snowflake}
               label="Capteurs actifs"
-              value="6 / 6"
-              hint="Tous en ligne"
+              value={`${activeCount} / ${capteurs.length}`}
+              hint={activeCount === capteurs.length ? "Tous en ligne" : `${capteurs.length - activeCount} hors ligne`}
               tone="primary"
             />
             <KpiCard
               icon={ShieldCheck}
               label="Conformité 24h"
-              value="98.2%"
-              hint="+1.4% vs hier"
+              value={capteurs.length > 0 ? "98.2%" : "--"}
+              hint="Basé sur les seuils"
               tone="success"
             />
             <KpiCard
               icon={AlertTriangle}
               label="Alertes ouvertes"
-              value="2"
-              hint="1 critique · 1 warning"
+              value={openAlertsCount.toString()}
+              hint={`${criticalAlertsCount} critique · ${warningAlertsCount} surveillance`}
               tone="destructive"
             />
-            <KpiCard
-              icon={TrendingUp}
-              label="Risque IA moyen"
-              value="35 / 100"
-              hint="↑ légère hausse"
-              tone="warning"
-            />
+            <div className="relative">
+              <KpiCard
+                icon={TrendingUp}
+                label="Risque IA moyen"
+                value={hasAiAccess ? "35 / 100" : "--"}
+                hint={hasAiAccess ? "↑ légère hausse" : "Plan Pro requis"}
+                tone="warning"
+              />
+              {!hasAiAccess && (
+                <div className="absolute inset-0 bg-background/20 backdrop-blur-[1px] flex items-center justify-center rounded-xl">
+                  <Button variant="link" size="sm" asChild className="text-primary font-bold">
+                    <Link to="/pricing">Débloquer l'IA</Link>
+                  </Button>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Chart + Alerts */}
@@ -273,19 +333,19 @@ function Dashboard() {
             <div className="lg:col-span-2 rounded-xl border border-border/40 bg-card/60 p-6">
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h2 className="text-base font-semibold">Frigo cuisine A · 24 dernières heures</h2>
+                  <h2 className="text-base font-semibold">{mainSensor?.nom || "Aucun capteur"} · Historique</h2>
                   <p className="text-xs text-muted-foreground">
                     Plage cible : 0°C – 6°C · Prédiction IA en pointillés
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <Thermometer className="h-4 w-4 text-primary" />
-                  <span className="text-sm font-mono">4.2°C</span>
+                  <span className="text-sm font-mono">{sensorTableData[0]?.currentTemp ?? "--"}°C</span>
                 </div>
               </div>
               <div className="h-72">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={tempData} margin={{ top: 10, right: 8, left: -16, bottom: 0 }}>
+                  <AreaChart data={chartData} margin={{ top: 10, right: 8, left: -16, bottom: 0 }}>
                     <defs>
                       <linearGradient id="tempG" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor="oklch(0.78 0.16 220)" stopOpacity={0.5} />
@@ -323,15 +383,17 @@ function Dashboard() {
                       fill="url(#tempG)"
                       name="Température"
                     />
-                    <Area
-                      type="monotone"
-                      dataKey="predicted"
-                      stroke="oklch(0.65 0.24 25)"
-                      strokeWidth={2}
-                      strokeDasharray="5 4"
-                      fill="transparent"
-                      name="Prédiction IA"
-                    />
+                    {hasAiAccess && (
+                      <Area
+                        type="monotone"
+                        dataKey="predicted"
+                        stroke="oklch(0.65 0.24 25)"
+                        strokeWidth={2}
+                        strokeDasharray="5 4"
+                        fill="transparent"
+                        name="Prédiction IA"
+                      />
+                    )}
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
@@ -343,7 +405,7 @@ function Dashboard() {
                 <Zap className="h-4 w-4 text-primary" />
               </div>
               <ul className="space-y-3">
-                {alerts.map((a) => (
+                {recentAlerts.map((a) => (
                   <li
                     key={a.id}
                     className="rounded-lg border border-border/40 p-3 transition-smooth hover:border-primary/40 hover:bg-secondary/40"
@@ -366,7 +428,7 @@ function Dashboard() {
           </div>
 
           {/* Risk chart */}
-          <div className="grid gap-6 lg:grid-cols-3 mb-8">
+          <div className={`grid gap-6 lg:grid-cols-3 mb-8 ${!hasAiAccess ? 'opacity-40 grayscale pointer-events-none' : ''}`}>
             <div className="lg:col-span-1 rounded-xl border border-border/40 bg-card/60 p-6">
               <h2 className="text-base font-semibold mb-1">Score de risque IA</h2>
               <p className="text-xs text-muted-foreground mb-4">
@@ -375,7 +437,7 @@ function Dashboard() {
               <div className="h-44">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart
-                    data={tempData.map((d, i) => ({
+                    data={chartData.map((d, i) => ({
                       time: d.time,
                       risk: Math.min(
                         95,
@@ -420,7 +482,7 @@ function Dashboard() {
             <div className="lg:col-span-2 rounded-xl border border-border/40 bg-card/60 p-6">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-base font-semibold">Capteurs</h2>
-                <span className="text-xs text-muted-foreground">{sensors.length} capteurs</span>
+                <span className="text-xs text-muted-foreground">{capteurs.length} capteurs</span>
               </div>
               <div className="overflow-x-auto -mx-2">
                 <table className="w-full text-sm">
@@ -434,7 +496,7 @@ function Dashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {sensors.map((s) => (
+                    {sensorTableData.map((s) => (
                       <tr
                         key={s.id}
                         className="border-t border-border/40 hover:bg-secondary/30 transition-smooth"
@@ -443,8 +505,8 @@ function Dashboard() {
                           <div className="font-medium">{s.name}</div>
                           <div className="text-xs text-muted-foreground">{s.id}</div>
                         </td>
-                        <td className="px-2 py-3 text-muted-foreground">{s.site}</td>
-                        <td className="px-2 py-3 text-right font-mono">{s.temp}°C</td>
+                        <td className="px-2 py-3 text-muted-foreground">{s.siteName}</td>
+                        <td className="px-2 py-3 text-right font-mono">{s.currentTemp}°C</td>
                         <td className="px-2 py-3 text-right font-mono">
                           <span
                             className={

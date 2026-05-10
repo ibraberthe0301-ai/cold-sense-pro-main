@@ -1,6 +1,10 @@
 import { Button } from "@/components/ui/button";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Check } from "lucide-react";
+import { api } from "@/integrations/api/client";
+import { useAuth } from "@/hooks/useAuth";
+import { toast } from "sonner";
+import { useState } from "react";
 
 const plans = [
   {
@@ -50,6 +54,38 @@ const plans = [
 ];
 
 export function Pricing() {
+  const { user, refreshProfile } = useAuth();
+  const navigate = useNavigate();
+  const [isUpgrading, setIsUpgrading] = useState<string | null>(null);
+
+  const handleUpgrade = async (planName: string) => {
+    const token = localStorage.getItem("auth_token");
+    if (!user || !token) {
+      navigate({ to: "/auth" });
+      return;
+    }
+
+    const confirm = window.confirm(`Voulez-vous passer au plan ${planName} ? (Simulation de démo)`);
+    if (!confirm) return;
+
+    setIsUpgrading(planName);
+    try {
+      const res = await api.post("/subscription/upgrade", { plan: planName.toLowerCase() });
+      if (res.data) {
+        toast.success(`Félicitations ! Votre compte est maintenant en plan ${planName}.`);
+        if (refreshProfile) await refreshProfile(); 
+        navigate({ to: "/dashboard" });
+      } else if (res.error) {
+        toast.error(`Erreur : ${res.error.message || "Échec de l'opération"}`);
+      }
+    } catch (err) {
+      console.error("Upgrade error:", err);
+      toast.error("Échec de la mise à jour. Vérifiez votre connexion.");
+    } finally {
+      setIsUpgrading(null);
+    }
+  };
+
   return (
     <section className="py-24 border-t border-border/40">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -85,7 +121,8 @@ export function Pricing() {
                 <span className="text-sm text-muted-foreground">/mois</span>
               </div>
               <Button
-                asChild
+                disabled={isUpgrading !== null}
+                onClick={() => handleUpgrade(p.name)}
                 className={`w-full mt-6 ${
                   p.highlight
                     ? "bg-gradient-primary text-primary-foreground hover:opacity-90 shadow-glow"
@@ -93,7 +130,7 @@ export function Pricing() {
                 }`}
                 variant={p.highlight ? "default" : "outline"}
               >
-                <Link to="/dashboard">{p.cta}</Link>
+                {isUpgrading === p.name ? "Mise à jour..." : p.cta}
               </Button>
               <ul className="mt-8 space-y-3">
                 {p.features.map((f) => (
