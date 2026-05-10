@@ -1,0 +1,186 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * ColdGuard Design System — glacial dark theme
+ * Deep navy + ice cyan, futuristic SaaS aesthetic
+ */
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-glow: var(--primary-glow);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
+:root {
+  --radius: 0.75rem;
+
+  /* ColdGuard — single dark glacial theme */
+  --background: oklch(0.16 0.03 240);
+  --foreground: oklch(0.97 0.01 220);
+
+  --card: oklch(0.2 0.035 240);
+  --card-foreground: oklch(0.97 0.01 220);
+
+  --popover: oklch(0.2 0.035 240);
+  --popover-foreground: oklch(0.97 0.01 220);
+
+  /* Ice cyan primary */
+  --primary: oklch(0.78 0.16 220);
+  --primary-foreground: oklch(0.15 0.04 240);
+  --primary-glow: oklch(0.85 0.18 210);
+
+  --secondary: oklch(0.26 0.04 240);
+  --secondary-foreground: oklch(0.97 0.01 220);
+
+  --muted: oklch(0.24 0.035 240);
+  --muted-foreground: oklch(0.68 0.03 230);
+
+  --accent: oklch(0.3 0.08 220);
+  --accent-foreground: oklch(0.97 0.01 220);
+
+  --destructive: oklch(0.65 0.24 25);
+  --destructive-foreground: oklch(0.98 0.01 0);
+
+  --warning: oklch(0.78 0.17 70);
+  --warning-foreground: oklch(0.15 0.04 240);
+
+  --success: oklch(0.72 0.18 155);
+  --success-foreground: oklch(0.15 0.04 240);
+
+  --border: oklch(0.3 0.04 240 / 60%);
+  --input: oklch(0.26 0.04 240);
+  --ring: oklch(0.78 0.16 220);
+
+  --chart-1: oklch(0.78 0.16 220);
+  --chart-2: oklch(0.72 0.18 155);
+  --chart-3: oklch(0.78 0.17 70);
+  --chart-4: oklch(0.65 0.24 25);
+  --chart-5: oklch(0.65 0.2 290);
+
+  /* Gradients & effects */
+  --gradient-primary: linear-gradient(135deg, oklch(0.78 0.16 220), oklch(0.85 0.18 210));
+  --gradient-cool: linear-gradient(135deg, oklch(0.3 0.08 230), oklch(0.2 0.04 250));
+  --gradient-radial: radial-gradient(ellipse at top, oklch(0.3 0.1 220 / 60%), transparent 60%);
+
+  --shadow-glow: 0 0 40px -10px oklch(0.78 0.16 220 / 50%);
+  --shadow-card: 0 10px 30px -10px oklch(0.05 0.02 240 / 60%);
+  --shadow-elegant: 0 20px 50px -20px oklch(0.78 0.16 220 / 30%);
+
+  --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dark {
+  /* App is always dark — keep parity */
+  --background: oklch(0.16 0.03 240);
+  --foreground: oklch(0.97 0.01 220);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -10%, oklch(0.3 0.1 220 / 25%), transparent),
+      radial-gradient(ellipse 60% 40% at 80% 100%, oklch(0.3 0.1 250 / 15%), transparent);
+    background-attachment: fixed;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+}
+
+@layer utilities {
+  .bg-gradient-primary {
+    background-image: var(--gradient-primary);
+  }
+  .bg-gradient-cool {
+    background-image: var(--gradient-cool);
+  }
+  .text-gradient-primary {
+    background-image: var(--gradient-primary);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .shadow-glow {
+    box-shadow: var(--shadow-glow);
+  }
+  .shadow-card {
+    box-shadow: var(--shadow-card);
+  }
+  .shadow-elegant {
+    box-shadow: var(--shadow-elegant);
+  }
+  .transition-smooth {
+    transition: var(--transition-smooth);
+  }
+  .glass {
+    background-color: oklch(0.22 0.04 240 / 60%);
+    backdrop-filter: blur(12px);
+    border: 1px solid oklch(0.4 0.05 230 / 30%);
+  }
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("https://rsms.me/inter/font-files/InterVariable.woff2") format("woff2");
+}
