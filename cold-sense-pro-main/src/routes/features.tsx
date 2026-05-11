@@ -4,6 +4,7 @@ import { Footer } from "@/components/site/Footer";
 import { Features } from "@/components/site/Features";
 import { CTA } from "@/components/site/CTA";
 
+// Route pour la page de présentation des fonctionnalités
 export const Route = createFileRoute("/features")({
   head: () => ({
     meta: [
@@ -23,6 +24,10 @@ export const Route = createFileRoute("/features")({
   component: FeaturesPage,
 });
 
+/**
+ * Page listant les capacités techniques de ColdGuard.
+ * Réutilise les composants Header, Footer, Features et CTA.
+ */
 function FeaturesPage() {
   return (
     <div className="min-h-screen flex flex-col">

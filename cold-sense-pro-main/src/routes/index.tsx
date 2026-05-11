@@ -6,6 +6,7 @@ import { Features } from "@/components/site/Features";
 import { Pricing } from "@/components/site/Pricing";
 import { CTA } from "@/components/site/CTA";
 
+// Route racine de l'application (Landing Page)
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
@@ -26,6 +27,10 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
+/**
+ * Page d'accueil publique.
+ * Présente l'offre marketing, les fonctionnalités, les tarifs et l'appel à l'action.
+ */
 function Index() {
   return (
     <div className="min-h-screen flex flex-col">

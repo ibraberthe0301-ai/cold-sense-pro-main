@@ -9,6 +9,11 @@ dotenv.config();
 
 // ─── Env helpers ──────────────────────────────────────────────────────────────
 
+/**
+ * Récupère une variable d'environnement obligatoire.
+ * Arrête le processus si la variable est manquante.
+ * @param {string} name - Nom de la variable
+ */
 function getRequiredEnv(name) {
   const value = process.env[name];
   if (!value) {
@@ -20,6 +25,7 @@ function getRequiredEnv(name) {
 
 // ─── DB pool ──────────────────────────────────────────────────────────────────
 
+// Configuration de la connexion à la base de données PostgreSQL
 const pool = new Pool({
   host:     getRequiredEnv('DB_HOST'),
   port:     Number(getRequiredEnv('DB_PORT')),
@@ -35,10 +41,11 @@ const port = Number(process.env.PORT || 3001);
 
 const JWT_SECRET  = getRequiredEnv('JWT_SECRET');
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '8h';
+// Listes des valeurs autorisées pour les rôles et les plans
 const VALID_ROLES = ['admin', 'manager', 'user'];
 const VALID_PLANS = ['starter', 'pro', 'enterprise'];
 
-// Limites par plan (capteurs max, sites max, alertes SMS)
+// Définition des quotas et fonctionnalités par niveau d'abonnement
 const PLAN_LIMITS = {
   none:       { capteurs: 0,  sites: 0,  historyDays: 0,  ai: false, sms: false },
   starter:    { capteurs: 5,  sites: 1,  historyDays: 7,  ai: false, sms: false },
@@ -49,7 +56,7 @@ const PLAN_LIMITS = {
 app.use(cors());
 app.use(express.json());
 
-// Logger pour voir toutes les requêtes et déboguer les 404
+// Middleware de logging simple pour le débogage des routes
 app.use((req, res, next) => {
   console.log(`[${new Date().toLocaleTimeString()}] ${req.method} ${req.url}`);
   next();
@@ -57,16 +64,19 @@ app.use((req, res, next) => {
 
 // ─── JWT helpers ──────────────────────────────────────────────────────────────
 
+// Génère un jeton d'accès pour l'utilisateur
 function signToken(payload) {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES });
 }
 
+// Vérifie la validité d'un jeton JWT
 function verifyToken(token) {
   return jwt.verify(token, JWT_SECRET);
 }
 
 // ─── DB helpers ───────────────────────────────────────────────────────────────
 
+// Exécute une requête SQL générique et renvoie les lignes en JSON
 async function queryTable(res, sql, params = []) {
   try {
     const result = await pool.query(sql, params);
@@ -77,6 +87,7 @@ async function queryTable(res, sql, params = []) {
   }
 }
 
+// Recherche un utilisateur par son email (insensible à la casse)
 async function getUserByEmail(email) {
   const result = await pool.query(
     `SELECT id, nom, email, password_hash, plan, plan_status, email_verified 
@@ -86,6 +97,7 @@ async function getUserByEmail(email) {
   return result.rows[0] || null;
 }
 
+// Récupère les détails d'un utilisateur par son ID
 async function getUserById(id) {
   const result = await pool.query(
     `SELECT id, nom, email, plan, plan_status, email_verified,
@@ -96,6 +108,7 @@ async function getUserById(id) {
   return result.rows[0] || null;
 }
 
+// Récupère la liste des rôles associés à un utilisateur
 async function getUserRoles(userId) {
   const result = await pool.query(
     'SELECT role FROM user_roles WHERE user_id = $1',
@@ -106,6 +119,7 @@ async function getUserRoles(userId) {
 
 // ─── Auth middlewares ─────────────────────────────────────────────────────────
 
+// Extrait le jeton Bearer du header Authorization
 function parseBearerToken(req) {
   const authHeader = req.header('authorization');
   if (!authHeader) return null;
@@ -114,6 +128,7 @@ function parseBearerToken(req) {
   return token;
 }
 
+// Middleware pour protéger les routes : vérifie le JWT et injecte les rôles dans req.user
 async function authenticateJWT(req, res, next) {
   const token = parseBearerToken(req);
   if (!token) {
@@ -133,12 +148,14 @@ async function authenticateJWT(req, res, next) {
   }
 }
 
+// Middleware pour restreindre l'accès aux administrateurs uniquement
 async function requireAdmin(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Authentication required' });
   if (!req.user.roles.includes('admin')) return res.status(403).json({ error: 'Admin access required' });
   next();
 }
 
+// Middleware pour autoriser soit l'utilisateur lui-même, soit un admin
 function requireSelfOrAdmin(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Authentication required' });
   if (String(req.user.id) === String(req.params.id) || req.user.roles.includes('admin')) return next();
@@ -146,6 +163,7 @@ function requireSelfOrAdmin(req, res, next) {
 }
 
 // Vérifie que l'utilisateur a un plan actif (admin est exempté)
+// Injecte le type de plan dans req.userPlan
 async function requireActivePlan(req, res, next) {
   if (req.user.roles.includes('admin')) return next();
   const user = await getUserById(req.user.id);
@@ -161,8 +179,10 @@ async function requireActivePlan(req, res, next) {
 
 // ─── Health ───────────────────────────────────────────────────────────────────
 
+// Point de vérification de l'état du serveur
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
 
+// Point de vérification de l'état de la base de données
 app.get('/db', async (_req, res) => {
   try {
     const result = await pool.query('SELECT NOW() AS now');
@@ -274,18 +294,33 @@ app.get('/auth/me', authenticateJWT, async (req, res) => {
 
 // ─── SUBSCRIPTION : Upgrade immédiat (Simulation Démo) ───────────────────────
 
+// Route pour changer de plan d'abonnement (avec gestion de transaction)
 app.post('/subscription/upgrade', authenticateJWT, async (req, res) => {
   const { plan } = req.body;
-
-  if (req.user.roles.includes('admin')) {
-    return res.status(403).json({ error: "Les administrateurs n'ont pas besoin d'abonnement" });
-  }
-
-  if (!VALID_PLANS.includes(plan)) {
-    return res.status(400).json({ error: 'Plan invalide. Choisissez : starter, pro ou enterprise' });
-  }
-
+  
   try {
+    // 1. Récupérer l'état actuel de l'utilisateur
+    const currentUser = await getUserById(req.user.id);
+    if (!currentUser) return res.status(404).json({ error: "Utilisateur non trouvé" });
+
+    // 2. Sécurité : Les admins n'ont pas besoin d'abonnement
+    if (req.user.roles.includes('admin')) {
+      return res.status(403).json({ error: "Les administrateurs ont déjà un accès illimité" });
+    }
+
+    // 3. Validation du plan demandé
+    if (!VALID_PLANS.includes(plan)) {
+      return res.status(400).json({ 
+        error: `Le plan '${plan}' est invalide.`,
+        valid_options: VALID_PLANS 
+      });
+    }
+
+    // 4. Vérifier si l'utilisateur possède déjà ce plan
+    if (currentUser.plan === plan && currentUser.plan_status === 'active') {
+      return res.status(400).json({ error: `Vous êtes déjà abonné au plan ${plan}` });
+    }
+    
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -296,7 +331,7 @@ app.post('/subscription/upgrade', authenticateJWT, async (req, res) => {
         [plan, req.user.id]
       );
     
-      // 2. Créer une trace dans la table abonnements
+      // 2. Créer une trace dans la table abonnements (simulation de prix)
       const montant = plan === 'pro' ? 99 : plan === 'enterprise' ? 299 : 29;
       await client.query(
         `INSERT INTO abonnements (utilisateur_id, plan, statut, montant_ht, debut_le, cree_le)
@@ -307,22 +342,27 @@ app.post('/subscription/upgrade', authenticateJWT, async (req, res) => {
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
-      throw err;
+      console.error('❌ SQL Transaction Error:', err.message);
+      return res.status(500).json({ 
+        error: "Erreur SQL lors de l'upgrade", 
+        details: "Vérifiez que les colonnes 'email_verified' et 'plan_status' existent dans la table 'utilisateurs'." 
+      });
     } finally {
       client.release();
     }
 
-    const user = await getUserById(req.user.id);
-    res.json({ message: `Abonnement au plan ${plan} réussi !`, user });
+    const updatedUser = await getUserById(req.user.id);
+    res.json({ message: `Félicitations ! Votre abonnement au plan ${plan} est actif.`, user: updatedUser });
   } catch (error) {
-    console.error('❌ Upgrade failed:', error);
-    res.status(500).json({ error: "Erreur lors de la mise à jour de l'abonnement" });
+    console.error('❌ Global Upgrade Error:', error);
+    res.status(500).json({ error: "Une erreur inattendue est survenue lors de l'abonnement" });
   }
 });
 
 // ─── PLANS : Choisir un plan ──────────────────────────────────────────────────
 // L'utilisateur choisit son plan et celui-ci est activé immédiatement.
 
+// Route simplifiée pour le choix initial du plan après inscription
 app.post('/auth/choose-plan', authenticateJWT, async (req, res) => {
   const { plan } = req.body;
   if (!VALID_PLANS.includes(plan)) {
@@ -349,6 +389,7 @@ app.post('/auth/choose-plan', authenticateJWT, async (req, res) => {
 // ─── PLANS : Info limites du plan courant ─────────────────────────────────────
 // GET /auth/plan-info
 
+// Renvoie les quotas et fonctionnalités disponibles pour l'utilisateur connecté
 app.get('/auth/plan-info', authenticateJWT, async (req, res) => {
   try {
     const user = await getUserById(req.user.id);
@@ -356,6 +397,7 @@ app.get('/auth/plan-info', authenticateJWT, async (req, res) => {
 
     const isAdmin = req.user.roles.includes('admin');
     const plan    = isAdmin ? 'enterprise' : user.plan;
+    // Récupère les limites depuis l'objet de configuration PLAN_LIMITS
     const limits  = isAdmin
       ? { capteurs: Infinity, sites: Infinity, sms: true }
       : PLAN_LIMITS[plan] || PLAN_LIMITS.none;
@@ -372,6 +414,7 @@ app.get('/auth/plan-info', authenticateJWT, async (req, res) => {
 
 // ─── USER ROLES ───────────────────────────────────────────────────────────────
 
+// Liste les rôles (admin voit tout, user voit les siens)
 app.get('/user_roles', authenticateJWT, async (req, res) => {
   if (req.user.roles.includes('admin')) {
     return queryTable(res, 'SELECT * FROM user_roles ORDER BY created_at DESC');
@@ -379,6 +422,7 @@ app.get('/user_roles', authenticateJWT, async (req, res) => {
   return queryTable(res, 'SELECT * FROM user_roles WHERE user_id = $1 ORDER BY created_at DESC', [req.user.id]);
 });
 
+// Assigne un rôle à un utilisateur (admin only)
 app.post('/user_roles', authenticateJWT, requireAdmin, async (req, res) => {
   const { user_id, role } = req.body;
   if (!user_id || !role || !VALID_ROLES.includes(role)) {
@@ -396,6 +440,7 @@ app.post('/user_roles', authenticateJWT, requireAdmin, async (req, res) => {
   }
 });
 
+// Supprime un rôle (admin only)
 app.delete('/user_roles', authenticateJWT, requireAdmin, async (req, res) => {
   const { user_id, role } = req.body;
   if (!user_id || !role) return res.status(400).json({ error: 'user_id et role sont requis' });
@@ -409,6 +454,7 @@ app.delete('/user_roles', authenticateJWT, requireAdmin, async (req, res) => {
 
 // ─── UTILISATEURS ─────────────────────────────────────────────────────────────
 
+// Liste tous les utilisateurs (admin only)
 app.get('/utilisateurs', authenticateJWT, requireAdmin, async (_req, res) => {
   queryTable(
     res,
@@ -416,6 +462,7 @@ app.get('/utilisateurs', authenticateJWT, requireAdmin, async (_req, res) => {
   );
 });
 
+// Détails d'un utilisateur spécifique
 app.get('/utilisateurs/:id', authenticateJWT, requireSelfOrAdmin, async (req, res) => {
   queryTable(
     res,
@@ -424,6 +471,7 @@ app.get('/utilisateurs/:id', authenticateJWT, requireSelfOrAdmin, async (req, re
   );
 });
 
+// Création manuelle d'un utilisateur par un admin
 app.post('/utilisateurs', authenticateJWT, requireAdmin, async (req, res) => {
   const { nom, email, password, role } = req.body;
   if (!nom || !email || !password) {
@@ -459,6 +507,7 @@ app.post('/utilisateurs', authenticateJWT, requireAdmin, async (req, res) => {
   }
 });
 
+// Mise à jour partielle d'un utilisateur
 app.put('/utilisateurs/:id', authenticateJWT, requireSelfOrAdmin, async (req, res) => {
   const { nom, email, password } = req.body;
   const updates = [];
@@ -488,6 +537,7 @@ app.put('/utilisateurs/:id', authenticateJWT, requireSelfOrAdmin, async (req, re
   }
 });
 
+// Suppression d'un utilisateur
 app.delete('/utilisateurs/:id', authenticateJWT, requireAdmin, async (req, res) => {
   try {
     await pool.query('DELETE FROM utilisateurs WHERE id = $1', [req.params.id]);
@@ -503,6 +553,7 @@ app.delete('/utilisateurs/:id', authenticateJWT, requireAdmin, async (req, res) 
 //   manager → ses sites (manager_id = user.id)
 //   user    → les sites où ses capteurs se trouvent
 
+// Liste les sites (pour la démo, renvoie tout)
 app.get('/sites', authenticateJWT, async (req, res) => {
   try {
     const isAdmin   = req.user.roles.includes('admin');
@@ -516,10 +567,12 @@ app.get('/sites', authenticateJWT, async (req, res) => {
   }
 });
 
+// Détails d'un site
 app.get('/sites/:id', authenticateJWT, async (req, res) => {
   queryTable(res, 'SELECT * FROM sites WHERE id = $1', [req.params.id]);
 });
 
+// Création d'un site (avec vérification du quota de plan)
 app.post('/sites', authenticateJWT, requireAdmin, async (req, res) => {
   const { nom, adresse } = req.body;
   try {
@@ -544,6 +597,7 @@ app.post('/sites', authenticateJWT, requireAdmin, async (req, res) => {
   }
 });
 
+// Mise à jour d'un site
 app.put('/sites/:id', authenticateJWT, requireAdmin, async (req, res) => {
   const { nom, adresse } = req.body;
   try {
@@ -560,6 +614,7 @@ app.put('/sites/:id', authenticateJWT, requireAdmin, async (req, res) => {
   }
 });
 
+// Suppression d'un site
 app.delete('/sites/:id', authenticateJWT, requireAdmin, async (req, res) => {
   try {
     await pool.query('DELETE FROM sites WHERE id = $1', [req.params.id]);
@@ -575,6 +630,7 @@ app.delete('/sites/:id', authenticateJWT, requireAdmin, async (req, res) => {
 //   manager → capteurs de ses sites
 //   user    → ses propres capteurs (owner_id = user.id)
 
+// Liste les capteurs, éventuellement filtrés par site
 app.get('/capteurs', authenticateJWT, async (req, res) => {
   try {
     const { site_id } = req.query;
@@ -595,6 +651,7 @@ app.get('/capteurs', authenticateJWT, async (req, res) => {
   }
 });
 
+// Détails d'un capteur avec contrôle d'accès selon le rôle
 app.get('/capteurs/:id', authenticateJWT, async (req, res) => {
   const isAdmin   = req.user.roles.includes('admin');
   const isManager = req.user.roles.includes('manager');
@@ -620,6 +677,7 @@ app.get('/capteurs/:id', authenticateJWT, async (req, res) => {
   }
 });
 
+// Ajout d'un capteur (avec vérification du quota)
 app.post('/capteurs', authenticateJWT, requireAdmin, async (req, res) => {
   const { site_id, nom, type, temp_min, temp_max, actif } = req.body;
   try {
@@ -644,6 +702,7 @@ app.post('/capteurs', authenticateJWT, requireAdmin, async (req, res) => {
   }
 });
 
+// Modification d'un capteur
 app.put('/capteurs/:id', authenticateJWT, requireAdmin, async (req, res) => {
   const { site_id, owner_id, nom, type, temp_min, temp_max, actif } = req.body;
   try {
@@ -666,6 +725,7 @@ app.put('/capteurs/:id', authenticateJWT, requireAdmin, async (req, res) => {
   }
 });
 
+// Suppression d'un capteur
 app.delete('/capteurs/:id', authenticateJWT, requireAdmin, async (req, res) => {
   try {
     await pool.query('DELETE FROM capteurs WHERE id = $1', [req.params.id]);
@@ -678,6 +738,7 @@ app.delete('/capteurs/:id', authenticateJWT, requireAdmin, async (req, res) => {
 // ─── MESURES ──────────────────────────────────────────────────────────────────
 // Filtrage : l'utilisateur ne voit que les mesures des capteurs qu'il peut voir.
 
+// Récupère l'historique des mesures avec filtrage de sécurité par rôle
 app.get('/mesures', authenticateJWT, async (req, res) => {
   const { capteur_id } = req.query;
   const isAdmin   = req.user.roles.includes('admin');
@@ -692,6 +753,7 @@ app.get('/mesures', authenticateJWT, async (req, res) => {
         ? 'SELECT * FROM mesures WHERE capteur_id = $1 ORDER BY timestamp DESC'
         : 'SELECT * FROM mesures ORDER BY timestamp DESC';
       params = capteur_id ? [capteur_id] : [];
+    // Les managers voient les mesures de leurs sites
     } else if (isManager) {
       sql = `
         SELECT m.*
@@ -703,6 +765,7 @@ app.get('/mesures', authenticateJWT, async (req, res) => {
         ORDER BY m.timestamp DESC
       `;
       params = capteur_id ? [req.user.id, capteur_id] : [req.user.id];
+    // Les users voient uniquement leurs capteurs
     } else {
       sql = `
         SELECT m.*
@@ -722,10 +785,12 @@ app.get('/mesures', authenticateJWT, async (req, res) => {
   }
 });
 
+// Mesure spécifique
 app.get('/mesures/:id', authenticateJWT, async (req, res) => {
   queryTable(res, 'SELECT * FROM mesures WHERE id = $1', [req.params.id]);
 });
 
+// Enregistrement d'une nouvelle mesure (souvent appelé par les capteurs via passerelle)
 app.post('/mesures', authenticateJWT, requireAdmin, async (req, res) => {
   const { capteur_id, temperature, humidite, timestamp } = req.body;
   try {
@@ -739,6 +804,7 @@ app.post('/mesures', authenticateJWT, requireAdmin, async (req, res) => {
   }
 });
 
+// Mise à jour d'une mesure
 app.put('/mesures/:id', authenticateJWT, requireAdmin, async (req, res) => {
   const { capteur_id, temperature, humidite, timestamp } = req.body;
   try {
@@ -754,6 +820,7 @@ app.put('/mesures/:id', authenticateJWT, requireAdmin, async (req, res) => {
   }
 });
 
+// Suppression d'une mesure
 app.delete('/mesures/:id', authenticateJWT, requireAdmin, async (req, res) => {
   try {
     await pool.query('DELETE FROM mesures WHERE id = $1', [req.params.id]);
@@ -765,6 +832,7 @@ app.delete('/mesures/:id', authenticateJWT, requireAdmin, async (req, res) => {
 
 // ─── ALERTES ──────────────────────────────────────────────────────────────────
 
+// Liste les alertes avec les mêmes filtres de sécurité que pour les mesures
 app.get('/alertes', authenticateJWT, async (req, res) => {
   const { capteur_id } = req.query;
   const isAdmin   = req.user.roles.includes('admin');
@@ -809,10 +877,12 @@ app.get('/alertes', authenticateJWT, async (req, res) => {
   }
 });
 
+// Alerte spécifique
 app.get('/alertes/:id', authenticateJWT, async (req, res) => {
   queryTable(res, 'SELECT * FROM alertes WHERE id = $1', [req.params.id]);
 });
 
+// Création d'une alerte
 app.post('/alertes', authenticateJWT, requireAdmin, async (req, res) => {
   const { capteur_id, type, message, criticite, acquittee } = req.body;
   try {
@@ -826,6 +896,7 @@ app.post('/alertes', authenticateJWT, requireAdmin, async (req, res) => {
   }
 });
 
+// Mise à jour (souvent pour l'acquittement)
 app.put('/alertes/:id', authenticateJWT, requireAdmin, async (req, res) => {
   const { capteur_id, type, message, criticite, acquittee } = req.body;
   try {
@@ -842,6 +913,7 @@ app.put('/alertes/:id', authenticateJWT, requireAdmin, async (req, res) => {
   }
 });
 
+// Suppression
 app.delete('/alertes/:id', authenticateJWT, requireAdmin, async (req, res) => {
   try {
     await pool.query('DELETE FROM alertes WHERE id = $1', [req.params.id]);
@@ -895,6 +967,7 @@ app.get('/rapports-haccp', authenticateJWT, requireActivePlan, async (req, res) 
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 
+// Démarrage du serveur
 app.listen(port, () => {
   console.log(`✅ ColdGuard backend listening on http://localhost:${port}`);
 });

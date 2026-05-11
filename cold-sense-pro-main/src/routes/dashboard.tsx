@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 
+// Définition de la route "/dashboard" avec TanStack Router
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
     meta: [
@@ -49,7 +50,8 @@ export const Route = createFileRoute("/dashboard")({
   component: Dashboard,
 });
 
-// ---- Types -------------------------------------------------------------
+// ─── TYPES ──────────────────────────────────────────────────────────────────
+
 interface Site {
   id: number;
   nom: string;
@@ -84,7 +86,17 @@ interface Alerte {
   created_at: string;
 }
 
-// ---- Components --------------------------------------------------------
+// ─── COMPOSANTS INTERNES ────────────────────────────────────────────────────
+/**
+ * Composant générique pour afficher un indicateur clé (KPI)
+ * Affiche une valeur, une icône et un petit texte d'information
+ * 
+ * param icon - L'icône Lucide à afficher.
+ * param label - Libellé de l'indicateur.
+ * param value - Valeur principale à afficher.
+ * param hint - Texte d'information secondaire.
+ * param tone - Couleur thématique (primaire, succès, avertissement, danger).
+ */
 function KpiCard({
   icon: Icon,
   label,
@@ -120,6 +132,11 @@ function KpiCard({
   );
 }
 
+/**
+ * Badge stylisé affichant l'état de santé du capteur (Normal, Surveillance, Critique)
+ * 
+ * param status - L'état du capteur ('ok', 'warning', 'critical').
+ */
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, { label: string; cls: string }> = {
     ok: { label: "Normal", cls: "bg-success/15 text-success border-success/30" },
@@ -134,20 +151,32 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
+/**
+ * Retourne l'icône appropriée selon le niveau de sévérité d'une alerte
+ * 
+ * param s - La sévérité de l'alerte ('critical', 'warning', 'info').
+ */
 function SeverityIcon({ s }: { s: string }) {
   if (s === "critical") return <AlertTriangle className="h-4 w-4 text-destructive" />;
   if (s === "warning") return <AlertTriangle className="h-4 w-4 text-warning" />;
   return <Activity className="h-4 w-4 text-primary" />;
 }
 
+/**
+ * Page principale du Tableau de bord.
+ * Centralise la récupération des données et la logique d'affichage.
+ */
 function Dashboard() {
+  // Accès aux informations d'authentification globales
   const { user, isAdmin, loading } = useAuth();
+  // États locaux pour stocker les données du tableau de bord
   const [sites, setSites] = useState<Site[]>([]);
   const [capteurs, setCapteurs] = useState<Capteur[]>([]);
   const [alertes, setAlertes] = useState<Alerte[]>([]);
   const [mesures, setMesures] = useState<Mesure[]>([]);
   const [fetching, setFetching] = useState(true);
 
+  // Chargement initial des données via l'API dès que l'utilisateur est authentifié
   useEffect(() => {
     const loadDashboardData = async () => {
       if (!user) return;
@@ -174,13 +203,25 @@ function Dashboard() {
     }
   }, [user, loading]);
 
-  // Calcul des KPIs
+  /**
+   * Calcul des statistiques globales pour les indicateurs (KPIs).
+   * - activeCount : Nombre de capteurs actuellement actifs.
+   * - openAlertsCount : Nombre total d'alertes non acquittées.
+   * - criticalAlertsCount : Nombre d'alertes critiques non acquittées.
+   * - warningAlertsCount : Nombre d'alertes d'avertissement non acquittées.
+   */
   const activeCount = capteurs.filter((c) => c.actif).length;
   const openAlertsCount = alertes.filter((a) => !a.acquittee).length;
   const criticalAlertsCount = alertes.filter((a) => !a.acquittee && a.criticite === "high").length;
   const warningAlertsCount = openAlertsCount - criticalAlertsCount;
 
-  // Données pour le graphique (basées sur les mesures réelles)
+  /**
+   * Prépare les données pour le graphique historique de température.
+   * Utilise les 48 dernières mesures du capteur principal.
+   * On prend le premier capteur de la liste comme capteur principal.
+   * 
+   * returns Un tableau d'objets contenant l'heure, la température réelle et la prédiction IA.
+   */
   const mainSensor = capteurs[0];
   const chartData = useMemo(() => {
     if (!mainSensor) return [];
@@ -198,7 +239,12 @@ function Dashboard() {
       }));
   }, [mesures, mainSensor]);
 
-  // Formater les alertes pour l'affichage
+  /**
+   * Formate les 3 alertes les plus récentes pour l'affichage dans la liste.
+   * Calcule notamment le temps écoulé depuis la création de l'alerte.
+   * 
+   * returns Une liste d'alertes enrichie avec les informations du capteur et le temps écoulé.
+   */
   const recentAlerts = useMemo(() => {
     return alertes.slice(0, 3).map((a) => {
       const sensor = capteurs.find((c) => c.id === a.capteur_id);
@@ -214,7 +260,12 @@ function Dashboard() {
     });
   }, [alertes, capteurs]);
 
-  // Formater les capteurs pour le tableau
+  /**
+   * Formate les données des capteurs pour le tableau récapitulatif.
+   * Fusionne les données des capteurs avec le nom du site, la dernière température connue et l'état d'alerte.
+   * 
+   * returns Un tableau d'objets formatés pour l'affichage tabulaire.
+   */
   const sensorTableData = useMemo(() => {
     return capteurs.map((c) => {
       const lastMeasure = mesures.find((m) => m.capteur_id === c.id);
@@ -231,6 +282,7 @@ function Dashboard() {
     });
   }, [capteurs, mesures, sites, alertes]);
 
+  // Affichage d'un spinner pendant le chargement initial
   if (loading || fetching) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -239,8 +291,10 @@ function Dashboard() {
     );
   }
 
+  // Logique d'accès aux fonctionnalités premium
   const hasAiAccess = user?.plan === "pro" || user?.plan === "enterprise" || isAdmin;
 
+  // Action au clic sur l'export HACCP (avec gestion des permissions)
   const handleHaccpExport = () => {
     if (user?.plan === "starter") {
       toast.error("Le bouton Exporter HACCP est réservé au plan Pro");
